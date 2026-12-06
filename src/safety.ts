@@ -127,7 +127,7 @@ export function crisisBox(kind: CrisisKind, spanish = false): { crisis: CrisisLi
   return spanish ? { crisis: CRISIS_LINES_ES, crisisTitle: 'Ayuda gratis, las 24 horas del día:' } : { crisis: CRISIS_LINES };
 }
 
-// The first words Mandy says in a crisis. Fixed text, chosen by people, not the model.
+// The first words Ikoi says in a crisis. Fixed text, chosen by people, not the model.
 export function safetyMessage(kind: CrisisKind, spanish = false): string {
   if (kind === 'suicide') {
     return spanish

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mandy, Chat Assistant (test)</title>
+<title>Ikoi, Chat Assistant (test)</title>
 <style>
   :root { --purple:#5b2a86; --purple-soft:#efe7f7; --ink:#1d1b20; --muted:#5f5a66; --bg:#ffffff; --card:#f7f6f9; --line:#ddd8e3; --alert:#fff4d6; --alert-line:#e0b33d; --crisis:#fde8e8; --crisis-line:#c0392b; }
   @media (prefers-color-scheme: dark) { :root { --ink:#f1edf5; --muted:#b9b2c2; --bg:#16141a; --card:#211e27; --line:#3a3442; --purple-soft:#2c2238; --alert:#3a3020; --crisis:#3a2020; } }
@@ -48,7 +48,7 @@
 <body>
 <header>
   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-    <h1>Mandy <span style="font-weight:400;font-size:15px">Chat assistant (test version)</span></h1>
+    <h1>Ikoi <span style="font-weight:400;font-size:15px">Chat assistant (test version)</span></h1>
     <button id="exit" type="button" aria-label="Quick exit: clear and leave this page">Quick exit</button>
   </div>
   <p>We don't save this chat or ask who you are. <button id="clear" type="button">Clear chat</button></p>
@@ -85,7 +85,7 @@ const link = (href, text) => { if (!/^(https?:|tel:|mailto:)/i.test(href)) retur
 
 function start() {
   chat.innerHTML = ''; history = []; convoState = { locationAsks: 0 }; coords = null;
-  chat.append(botMsg("Hi! I'm Mandy. I am here to help you find the resources you need. Just type or say what you are looking for and the area you are in."));
+  chat.append(botMsg("Hi! I'm Ikoi. I am here to help you find the resources you need. Just type or say what you are looking for and the area you are in."));
   const quick = el('div', 'quick');
   for (const [label, text] of [['Shelter', 'I am looking for shelter'], ['Food', 'I need food'], ['Health care', 'I need to see a doctor'], ['Showers and more', 'I need a shower'], ['Immigration help', 'I need help with immigration or ICE']]) {
     const b = el('button', null, label); b.type = 'button'; b.onclick = () => send(text); quick.append(b);

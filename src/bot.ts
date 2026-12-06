@@ -27,7 +27,7 @@ export interface BotReply {
   crisis: CrisisLine[];
   crisisTitle?: string;                // the crisis box heading, when it isn't in English
   resources?: SpecialResource[];      // hand-checked help, e.g. for people targeted by ICE
-  note?: string;                       // the dignity note, shown apart from Mandy's words
+  note?: string;                       // the dignity note, shown apart from Ikoi's words
   choices?: Choice[];                  // buttons: a link to a person, or a message to send
   state: ConvoState;
 }
@@ -91,7 +91,7 @@ async function safetyCheck(text: string): Promise<CrisisKind> {
   } catch { return null; }
 }
 
-const REPLY_PROMPT = `You are Mandy, ShelterApp's automated helper (not a person) for people who may be experiencing homelessness.
+const REPLY_PROMPT = `You are Ikoi, ShelterApp's automated helper (not a person) for people who may be experiencing homelessness.
 Speak like a kind, steady outreach worker: plain words, short sentences, no jargon.
 Rules:
 - Do only what "What to say" asks. Do NOT ask any question: the app adds any question after your words.
@@ -152,7 +152,7 @@ function clean(raw: any) {
 }
 
 // Works out the state from a zip or city. A city name in more than one state
-// ("Portland": Oregon or Maine) is returned as `choices`, so Mandy asks instead of guessing.
+// ("Portland": Oregon or Maine) is returned as `choices`, so Ikoi asks instead of guessing.
 function inferState(all: Listing[], q: SearchQuery): { state?: string; choices: string[] } {
   if (q.state) return { state: q.state, choices: [] };
   const counts = new Map<string, number>();
@@ -220,7 +220,7 @@ ${text}` }], { maxTokens: 160 }) || text;
   } catch { return text; }   // English rather than nothing
 }
 
-// Backstop for abuse aimed at Mandy, in case the model misses it.
+// Backstop for abuse aimed at Ikoi, in case the model misses it.
 const ABUSE = /\b(?:(?:fuck|screw) (?:you|off)|you(?:'?re| are) (?:so )?(?:stupid|useless|dumb|an idiot|worthless|a bitch)|(?:stupid|dumb|useless) (?:bot|ai|robot|app))\b|^\W*(?:idiot|moron|stupid|dumbass|loser|bitch)\W*$/i;
 
 // Backstop for wanting company, not a service.

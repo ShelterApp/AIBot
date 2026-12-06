@@ -14,7 +14,7 @@ const fake = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const content = body.includes('Decide if the person may be at risk') ? '{"risk":"none"}'
     : body.includes('You read a conversation') ? JSON.stringify(understood)
-      : body.includes('You are Mandy') ? caring
+      : body.includes('You are Ikoi') ? caring
         : 'traducido';
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { content } }] }));
 });
