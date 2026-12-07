@@ -87,7 +87,7 @@ Every resource lists its source and the date it was checked. Hotlines change: re
 
 ## 4. Trust and transparency
 
-- Say what it is: an automated helper, not a person.
+- Say what it is: an automated helper, not a person. Asked "are you a real person?", Ikoi says so plainly and offers real people (988 and a peer warmline).
 - Say what it can't do: it can't hold a bed, and listings can change. "Please call ahead."
 - Say why it asks: "So I can show places close to you. I don't save it."
 - Be honest when nothing is found, and always give a next step (a nearby city, the location button, crisis lines). No dead ends.
@@ -110,6 +110,7 @@ Many people don't know the zip code where they are, especially when they are pus
 5. Never ask about location more than twice before showing something useful.
 6. Remember what they already asked for, in any language. Never ask "Are you looking for shelter?" after they've said so.
 7. Trust a street only if it lands in the same city and state they gave. If it doesn't, stay with their city. Never search somewhere they didn't say.
+8. People type fast, on cracked screens, in many languages. A close misspelling ("seatle") finds the city, and Ikoi says which city it looked in so a wrong guess is easy to catch. "In", "en", "em", "sa" and "ở" before a city all count.
 
 ## 7. Words
 
@@ -125,7 +126,9 @@ Many people don't know the zip code where they are, especially when they are pus
 
 - Low battery and data: short replies, no heavy images.
 - Shared or borrowed phones: nothing saved on the device.
-- Brain injury, stress, low literacy, other languages: one question at a time, read-aloud button, reply in the person's language.
+- Brain injury, stress, low literacy, other languages: one question at a time, read-aloud button, a microphone to speak instead of typing, reply in the person's language.
+- The microphone is honest about privacy: the browser turns speech into text and may send the sound to Google, Apple, or Microsoft, so the first time someone taps it, Ikoi says so. Replies are never read aloud on their own, because crisis lines spoken aloud in public could put someone at risk.
+- Young people on their own: when someone says they are under 18, youth programs come first and adult-only places are left out.
 - Night: show what's open now first.
 - Rules that turn people away: pets, couples split up, ID required, sobriety rules, age and gender limits. Show them up front when the listing says so.
 

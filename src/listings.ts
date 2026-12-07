@@ -9,6 +9,7 @@ export interface Listing {
   state: string;
   zip: string;
   phone: string;
+  tel: string;          // the number to dial, or '' when it can't connect
   website: string;
   types: string[];      // FOOD, SHELTER, HEALTH, RESOURCES, WORK
   who: string[];        // MEN, WOMEN, KIDS, SENIORS, DISABLED, FAMILIES, LGBT, ALL
@@ -42,11 +43,24 @@ export function tidyHours(s: string): string {
 }
 
 // Only real web links: "www.x.org" gets https://, and anything like "javascript:" is dropped.
+// The site name needs a dot, so a typo like "https://countylibrary/" is no link at all.
 export function safeUrl(s: string): string {
   const t = s.trim();
-  if (/^https?:\/\/[^\s]+$/i.test(t)) return t;
+  if (/^https?:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:\d+)?([/?#]\S*)?$/i.test(t)) return t;
   if (/^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(t)) return 'https://' + t;
   return '';
+}
+
+// What a Call link dials. Only the first of two numbers; an extension is dialed after a
+// pause; and a number missing digits gets no link, since it could only reach a stranger.
+export function telLink(phone: string): string {
+  const first = phone.split(/[;/,]|\bor\b/i)[0];
+  const [main, ext] = first.split(/\s*(?:ext\.?|extension|x|#)\s*(?=\d)/i);
+  const d = main.replace(/\D/g, '');
+  const number = d.length === 10 ? '1' + d : d.length === 11 && d[0] === '1' ? d : '';
+  if (!number) return '';
+  const extDigits = (ext ?? '').replace(/\D/g, '');
+  return `tel:+${number}${extDigits ? ',' + extDigits : ''}`;
 }
 
 const split = (s: unknown) => String(s ?? '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
@@ -81,6 +95,7 @@ export function loadListings(path: string): Listing[] {
       state: String(r.state ?? '').toUpperCase(),
       zip: String(r.zip ?? '').slice(0, 5),
       phone: /[1-9]/.test(String(r.phone ?? '')) ? String(r.phone) : '',               // drop (000) 000-0000
+      tel: /[1-9]/.test(String(r.phone ?? '')) ? telLink(String(r.phone)) : '',
       website: safeUrl(String(r.website ?? '')),
       types: split(r.services ?? (r.type as string[] | undefined)?.join(',')),
       who: split(r.categories ?? (r.category as string[] | undefined)?.join(',')),

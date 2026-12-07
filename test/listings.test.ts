@@ -3,7 +3,23 @@ import assert from 'node:assert/strict';
 import { writeFileSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { loadListings, searchListings, safeUrl, tidyHours } from '../src/listings.ts';
+import { loadListings, searchListings, safeUrl, tidyHours, telLink } from '../src/listings.ts';
+
+test('the Call link dials the right number', () => {
+  assert.equal(telLink('(206) 555-1234'), 'tel:+12065551234');
+  assert.equal(telLink('1-800-555-1234'), 'tel:+18005551234');
+  assert.equal(telLink('206-555-1234 ext. 12'), 'tel:+12065551234,12');   // waits, then dials the extension
+  assert.equal(telLink('907-452-8251 x5302'), 'tel:+19074528251,5302');
+  assert.equal(telLink('+1-623-537-5380;+1-844-301-7908'), 'tel:+16235375380');   // the first of two numbers
+  assert.equal(telLink('(323) 923-190'), '');   // a digit is missing: no link that cannot connect
+  assert.equal(telLink(''), '');
+});
+
+test('website links need a real address', () => {
+  assert.equal(safeUrl('https://waynecountypubliclibrary/'), '');
+  assert.equal(safeUrl('http://oceanhp/uic/edu'), '');
+  assert.equal(safeUrl('https://www.example.org/help'), 'https://www.example.org/help');
+});
 
 const dir = mkdtempSync(join(tmpdir(), 'aibot-'));
 const file = join(dir, 'listings.json');

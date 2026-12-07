@@ -3,32 +3,50 @@
 // with each message, so the server keeps nothing between requests.
 import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
+import { join, isAbsolute } from 'node:path';
 import { loadListings } from './listings.ts';
 import { respond } from './bot.ts';
 
-if (existsSync('.env')) process.loadEnvFile('.env');
+// Files are found from this folder, not from wherever the server was started.
+const ROOT = join(import.meta.dirname, '..');
+const fromRoot = (p: string) => (isAbsolute(p) ? p : join(ROOT, p));
+
+if (existsSync(fromRoot('.env'))) process.loadEnvFile(fromRoot('.env'));
 
 const PORT = Number(process.env.PORT ?? 8787);
 // Real listings come from LISTINGS_PATH (set in .env), then the checked listings the
 // resource tool keeps in resource-tool/audit_results/, otherwise the fake demo listings.
-const source = [process.env.LISTINGS_PATH, 'resource-tool/audit_results/inventory_master.json', 'data/sample-services.json'].find(p => p && existsSync(p)) ?? 'data/sample-services.json';
+const source = [process.env.LISTINGS_PATH, 'resource-tool/audit_results/inventory_master.json', 'data/sample-services.json']
+  .filter((p): p is string => Boolean(p)).map(fromRoot).find(p => existsSync(p)) ?? fromRoot('data/sample-services.json');
 const listings = loadListings(source);
 console.log(`Loaded ${listings.length} listings from ${source}`);
 
-const page = () => readFileSync('public/index.html');
+const page = () => readFileSync(fromRoot('public/index.html'));
 
-createServer(async (req, res) => {
-  if (req.method === 'GET' && (req.url === '/' || req.url === '/index.html')) {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(page());
-    return;
-  }
-  if (req.method === 'POST' && req.url === '/api/chat') {
-    let body = '';
-    for await (const chunk of req) {
-      body += chunk;
-      if (body.length > 50_000) { res.writeHead(413).end(); return; }
+// The page needs only itself. 'unsafe-inline' covers its one inline script and style; no
+// frame-ancestors rule, so an area partner can still place the chat on its own site.
+const PAGE_HEADERS = {
+  'Content-Type': 'text/html; charset=utf-8',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'microphone=(self), geolocation=(self), camera=()',
+};
+
+const server = createServer(async (req, res) => {
+  try {
+    // Shared links often carry tags like ?fbclid=, so only the path counts.
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if ((req.method === 'GET' || req.method === 'HEAD') && (path === '/' || path === '/index.html')) {
+      res.writeHead(200, PAGE_HEADERS).end(req.method === 'HEAD' ? undefined : page());
+      return;
     }
-    try {
+    if (req.method === 'POST' && path === '/api/chat') {
+      let body = '';
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 50_000) { res.writeHead(413).end(); return; }
+      }
       const parsed = JSON.parse(body);
       const { messages, state, hour, coords } = parsed && typeof parsed === 'object' ? parsed : {} as any;
       const history = (Array.isArray(messages) ? messages : [])
@@ -40,11 +58,16 @@ createServer(async (req, res) => {
         coords: coords && typeof coords === 'object' && Number.isFinite(coords.lat) && Number.isFinite(coords.lon) ? { lat: +coords.lat, lon: +coords.lon } : undefined,
       });
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
-    } catch (e) {
-      console.error('chat error:', (e as Error).message);   // the error only, never the message text
-      res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Something went wrong. Please try again.' }));
+      return;
     }
-    return;
+    res.writeHead(404).end();
+  } catch (e) {
+    // One bad request never takes the server down for everyone else.
+    console.error('request error:', (e as Error).message);   // the error only, never the message text
+    if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Something went wrong. Please try again.' }));
   }
-  res.writeHead(404).end();
-}).listen(PORT, () => console.log(`ShelterApp assistant: http://localhost:${PORT}`));
+});
+server.listen(PORT, () => {
+  const address = server.address();
+  console.log(`ShelterApp assistant: http://localhost:${typeof address === 'object' && address ? address.port : PORT}`);
+});

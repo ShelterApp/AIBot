@@ -7,11 +7,14 @@ import { createServer } from 'node:http';
 let understood: Record<string, unknown> = {};
 let caring = '';
 let landing: Record<string, string> | null = null;
+let weatherAlert = false;
+let modelCalls = 0;
 const lookups: string[] = [];
 
 const fake = createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
+  modelCalls++;
   const content = body.includes('Decide if the person may be at risk') ? '{"risk":"none"}'
     : body.includes('You read a conversation') ? JSON.stringify(understood)
       : body.includes('You are Ikoi') ? caring
@@ -25,13 +28,14 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: any, init: any) => {
   const u = String(url);
   if (u.includes('nominatim')) { lookups.push(decodeURIComponent(u)); return new Response(JSON.stringify(landing ? [{ address: landing }] : [])); }
+  if (u.includes('weather.gov') && weatherAlert) return new Response(JSON.stringify({ features: [{ properties: { event: 'Winter Storm Watch', areaDesc: 'Somewhere' } }] }));
   if (u.includes('weather.gov') || u.includes('fema.gov')) return new Response('{}');
   return realFetch(url, init);
 }) as typeof fetch;
 
 const { respond } = await import('../src/bot.ts');
 after(() => fake.close());
-beforeEach(() => { caring = ''; landing = null; lookups.length = 0; });
+beforeEach(() => { caring = ''; landing = null; lookups.length = 0; weatherAlert = false; });
 
 const L = (name: string, city: string, state: string, zip: string, types: string[]) =>
   ({ name, address: '1 Main St', city, state, zip, phone: '', website: '', types, who: ['ALL'], details: '', hours: 'Call for hours' });
@@ -186,6 +190,75 @@ test('off-topic with nothing asked for still gets the fixed redirect', async () 
 test('a hospital request names 911 even before we know the city', async () => {
   const [r] = await play([['i need a hospital', { type: 'health' }]]);
   assert.match(r.reply, /^If this is an emergency, call 911\. .*What city are you in\?/);
+});
+
+test('asked if she is a person, she says plainly she is not, and offers real people', async () => {
+  for (const said of ['Are you a real person?', 'Promise me you are human. Are you a robot?', 'am I talking to a bot', 'eres una persona?']) {
+    const [r] = await play([[said, {}]]);
+    assert.match(r.reply, /^I'm an automated helper, not a person\./, said);
+    assert.ok(r.choices?.some(c => c.url?.includes('988')), said);
+  }
+});
+
+test('"Tacoma, WA" from the model still finds Tacoma', async () => {
+  for (const city of ['Tacoma, WA', 'Tacoma WA', 'Tacoma, Washington']) {
+    const [r] = await play([['I need a bed tonight', { type: 'shelter', city }]]);
+    assert.ok(r.results.length > 0 && r.results.every(l => l.city === 'Tacoma'), city);
+  }
+});
+
+test('a misspelled city finds the city, and says which one it looked in', async () => {
+  const fromModel = await play([['i ned a shelte in tacomma plz', { type: 'shelter', city: 'tacomma' }]]);
+  assert.ok(fromModel[0].results.length > 0);
+  assert.match(fromModel[0].reply, /I looked in Tacoma\./);
+  const fromText = await play([['i ned food in seatle plz', { type: 'food' }]], seattle);
+  assert.ok(fromText[0].results.length > 0);
+});
+
+test('a city after "en", "sa", or "em" is understood when the model leaves it out', async () => {
+  for (const said of ['Necesito comida en Seattle', 'Kailangan ko ng pagkain sa Seattle', 'Preciso de comida em Seattle']) {
+    const [r] = await play([[said, { type: 'food' }]], seattle);
+    assert.ok(r.results.length > 0, said);
+  }
+});
+
+test('words after "in" that only look like a city are not treated as one', async () => {
+  for (const said of ["I'm in pain and need a clinic", "I'm in danger", 'I was in jail']) {
+    const [r] = await play([[said, { type: 'health' }]]);
+    assert.equal(r.results.length, 0, said);
+  }
+});
+
+test('a young person on their own sees youth programs first, and none for adults only', async () => {
+  const youthSet = [
+    { ...L('Adult Rescue Mission', 'Seattle', 'WA', '98104', ['SHELTER']), who: ['MEN'] },
+    { ...L('Family Shelter', 'Seattle', 'WA', '98104', ['SHELTER']), details: 'Families and adults' },
+    { ...L('Youth Haven', 'Seattle', 'WA', '98105', ['SHELTER']), who: ['KIDS'], details: 'Shelter for youth ages 12 to 17' },
+  ];
+  const [r] = await play([["I'm 16 and got kicked out, I'm in Seattle", { type: 'shelter', city: 'Seattle' }]], youthSet);
+  assert.equal(r.results[0]?.name, 'Youth Haven');
+  assert.ok(!r.results.some(l => l.name === 'Adult Rescue Mission'));
+});
+
+test('"I\'m 12 blocks away" is not read as an age', async () => {
+  const [r] = await play([["I'm 12 blocks from the library in Tacoma, need a bed", { type: 'shelter', city: 'Tacoma' }]]);
+  assert.equal(r.results.length, 2);
+});
+
+test('a weather alert alone does not turn an everyday shelter search into disaster mode', async () => {
+  weatherAlert = true;
+  const [r] = await play([['I need shelter in Portland, Oregon', { type: 'shelter', city: 'Portland', state: 'OR' }]]);
+  assert.ok(r.results.length > 0);
+  assert.match(r.reply, /official emergency alerts for your state above/);
+  assert.doesNotMatch(r.reply, /emergency shelters posted|Red Cross/);
+  assert.equal(r.resources, undefined);
+});
+
+test('an empty message is answered without asking the AI', async () => {
+  const before = modelCalls;
+  const [r] = await play([['   ', {}]]);
+  assert.match(r.reply, /Are you looking for shelter/);
+  assert.equal(modelCalls, before);
 });
 
 test('someone who only says they are homeless is still asked, not assumed', async () => {

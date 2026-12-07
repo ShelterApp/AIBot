@@ -148,6 +148,7 @@ function clean(raw: any) {
     immigration: raw?.immigration === true,
     danger: pick(raw?.danger, ['suicide', 'danger']) as 'suicide' | 'danger' | undefined,
     language: typeof raw?.language === 'string' ? raw.language : undefined,
+    cityCorrected: false,   // set when a misspelled city was matched to a known one
   };
 }
 
@@ -178,18 +179,77 @@ function knownCities(all: Listing[]): string[] {
   return cities;
 }
 
+// Words that come before a place: English, then "en" (Spanish), "em" (Portuguese),
+// "sa" (Tagalog), "ở" (Vietnamese), "à" (French).
+const PLACE_WORDS = '(?:in|near|at|around|from|en|em|sa|ở|à|cerca de|perto de)';
+
 // "food in Portland" or a reply that is just "tacoma": find a city the listings know.
-// Requires "in/near/at/around/from" before it (or the whole message), so "mobile clinic"
-// doesn't become Mobile, Alabama.
-function findPlaceInText(all: Listing[], text: string): { city?: string } {
+// Requires a place word before it (or the whole message), so "mobile clinic" doesn't
+// become Mobile, Alabama. A close misspelling after a place word ("in seatle") counts too.
+function findPlaceInText(all: Listing[], text: string): { city?: string; cityCorrected?: boolean } {
   const t = text.toLowerCase().replace(/[.,!?]/g, ' ').replace(/\s+/g, ' ').trim();
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   for (const c of knownCities(all)) {
     if (!t.includes(c)) continue;
-    if (new RegExp(`^${esc(c)}(?: [a-z]{2,})?$|\\b(?:in|near|at|around|from) ${esc(c)}\\b`).test(t)) return { city: c };
+    if (new RegExp(`^${esc(c)}(?: [a-z]{2,})?$|(?:^|\\s)${PLACE_WORDS} ${esc(c)}(?=\\s|$)`).test(t)) return { city: c };
+  }
+  for (const m of t.matchAll(new RegExp(`(?:^|\\s)${PLACE_WORDS} (\\S+)(?: (\\S+))?`, 'g'))) {
+    for (const guess of [m[2] ? `${m[1]} ${m[2]}` : '', m[1]]) {
+      const c = guess ? closestCity(all, guess) : undefined;
+      if (c) return { city: c, cityCorrected: c !== guess };
+    }
   }
   return {};
 }
+
+// The known city closest in spelling ("seatle" -> "seattle"), or nothing if none is close.
+// Short words are never guessed at, so "in pain" or "in jail" stay what they are.
+function closestCity(all: Listing[], typed: string): string | undefined {
+  const t = typed.trim().toLowerCase();
+  const cities = knownCities(all);
+  if (cities.includes(t)) return t;
+  if (t.length < 5) return undefined;
+  const limit = t.length >= 8 ? 2 : 1;
+  let best: string | undefined;
+  let bestDistance = limit + 1;
+  for (const c of cities) {
+    if (c[0] !== t[0] || Math.abs(c.length - t.length) > limit) continue;
+    const d = editDistance(c, t);
+    if (d < bestDistance) { best = c; bestDistance = d; }
+  }
+  return best;
+}
+
+function editDistance(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+// The model sometimes writes the city as "Tacoma, WA" or misspells it, which matches
+// nothing, so the state moves to its own field and the spelling goes to a known city.
+function tidyCity(all: Listing[], q: { city?: string; state?: string; cityCorrected?: boolean }) {
+  if (!q.city || knownCities(all).includes(q.city)) return;
+  const [first, rest] = q.city.split(',').map(s => s.trim());
+  let city = first;
+  let state = rest ? stateCode(rest) : undefined;
+  const tail = !rest ? city.match(/^(.+) (\S+)$/) : null;   // "tacoma wa", "tacoma washington"
+  if (tail && stateCode(tail[2])) { city = tail[1]; state = stateCode(tail[2]); }
+  const known = closestCity(all, city);
+  if (known) { q.cityCorrected = known !== city; q.city = known; }
+  else q.city = city;
+  q.state ??= state;
+}
+
+const stateCode = (s: string) => {
+  const t = s.trim();
+  if (/^[a-z]{2}$/i.test(t) && STATE_NAMES[t.toUpperCase()]) return t.toUpperCase();
+  return Object.entries(STATE_NAMES).find(([, name]) => name.toLowerCase() === t.toLowerCase())?.[0];
+};
 
 function findStateInText(text: string): string | undefined {
   for (const [code, name] of Object.entries(STATE_NAMES)) {
@@ -223,6 +283,13 @@ ${text}` }], { maxTokens: 160 }) || text;
 // Backstop for abuse aimed at Ikoi, in case the model misses it.
 const ABUSE = /\b(?:(?:fuck|screw) (?:you|off)|you(?:'?re| are) (?:so )?(?:stupid|useless|dumb|an idiot|worthless|a bitch)|(?:stupid|dumb|useless) (?:bot|ai|robot|app))\b|^\W*(?:idiot|moron|stupid|dumbass|loser|bitch)\W*$/i;
 
+// "Are you a real person?" gets a plain answer: Ikoi is automated, and real people are a tap away.
+const ASKS_IF_HUMAN = /\b(?:are you (?:a |an )?(?:real|human|person|bot|robot|ai|machine|computer)|is this (?:a )?(?:real person|human|bot|robot|machine)|(?:am i|i'?m) (?:talking|chatting|speaking) (?:to|with) (?:a )?(?:real|human|person|bot|robot|machine)|eres (?:una )?(?:persona|humano|humana|robot))/i;
+
+// A young person on their own: an age under 18 said plainly, or words like "runaway".
+// "I'm 12 blocks away" is not an age.
+const YOUTH = /\b(?:i'?m|i am|im) 1[0-7](?= ?(?:years?|yrs?|yo|y\/o)\b|\s*(?:and\b|,|\.|!|$))|\b1[0-7] ?(?:years? old|yrs? old|y\/o)\b|\b(?:teenager|minor|runaway|underage)\b|\btengo 1[0-7] años/i;
+
 // Backstop for wanting company, not a service.
 const WANTS_TO_TALK = /\b(?:(?:need|want|get me|have no|got no) (?:a )?friends?|no friends|someone to talk to|(?:talk|speak) (?:to|with) (?:someone|somebody|you|a person)|lonely)\b/i;
 
@@ -249,6 +316,8 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
     shown: Math.max(0, Math.min(1000, Number(ctx.state?.shown) || 0)),
     ...(remembered ? { need: remembered } : {}),
   };
+  // Nothing typed (only spaces, or a stray tap): ask, without waiting on the AI.
+  if (!last.trim()) return { reply: 'Are you looking for shelter, or is there something else you need first, like food?', results: [], alerts: [], crisis: [], state };
 
   // 1. Understand the message.
   let q: ReturnType<typeof clean>;
@@ -267,6 +336,7 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
     if (!q.zip && !q.city) Object.assign(q, { zip: keywordSearch(said).zip }, findPlaceInText(all, said));
     if (q.zip || q.city) break;
   }
+  tidyCity(all, q);
 
   // Safety: fixed patterns first, then the model's safety question, then its danger field.
   const kind = crisisKind(last) ?? (modelUp && last ? await safetyCheck(last) : null) ?? q.danger ?? null;
@@ -282,9 +352,14 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
   // Human behavior as it is: some messages aren't looking for a service. Safety always
   // comes first, and someone asking for help is never treated as abuse. The model repeats
   // the need from earlier in the conversation, so only a new one counts as asking now.
-  const askingNow = Boolean(keywordSearch(last).type) || Boolean(q.type && q.type !== remembered && !ABUSE.test(last) && !WANTS_TO_TALK.test(last));
+  const askingNow = Boolean(keywordSearch(last).type)
+    || Boolean(q.type && q.type !== remembered && !ABUSE.test(last) && !WANTS_TO_TALK.test(last) && !ASKS_IF_HUMAN.test(last));
   if (!kind && !askingNow && !immigration) {
-    const intent = ABUSE.test(last) ? 'abuse' : WANTS_TO_TALK.test(last) ? 'wants_to_talk' : q.intent;
+    const intent = ABUSE.test(last) ? 'abuse' : ASKS_IF_HUMAN.test(last) ? 'asks_if_human' : WANTS_TO_TALK.test(last) ? 'wants_to_talk' : q.intent;
+    if (intent === 'asks_if_human') {
+      return { reply: await translateTo(lang0, "I'm an automated helper, not a person. There are real people ready to listen right now, or I can help you find resources."),
+        choices: TALK_CHOICES, results: [], alerts: [], crisis: [], state };
+    }
     if (intent === 'abuse') {
       return { reply: await translateTo(lang0, "I'm here if you need help finding shelter, food, or other resources."),
         note: await translateTo(lang0, DIGNITY_NOTE), results: [], alerts: [], crisis: [], state };
@@ -319,6 +394,8 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
   // The model sometimes files an evacuation under "resources", so that only counts if they asked for it.
   if (emergency && (!q.type || (q.type === 'resources' && !keywordSearch(last).type))) q.type = 'shelter';
   if (q.type) state.need = q.type;
+  // A young person on their own: youth programs first, and none for adults only.
+  if (YOUTH.test(allUser)) { q.who = 'kids'; q.keywords = `youth young teen ${q.keywords ?? ''}`.trim(); }
 
   // 2. Work out a general area: device location, then zip, then a nearby place, then city.
   if (ctx.coords) {
@@ -376,8 +453,11 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
   const alerts = hasPlace && !followUp ? await alertsFor(q.state) : [];
   // Emergency shelters when there's a disaster: FEMA's live list (pet-friendly first if they
   // have pets), and always the Red Cross map, since counties often report late.
-  const disaster = hasPlace && !followUp && q.type === 'shelter' && (emergency || alerts.length > 0);
-  const emergencyShelters = disaster ? await openShelters(q.state, aboutPets(allUser)) : [];
+  // Disaster help shows when they named an emergency, or when emergency shelters are open in
+  // their state. A weather alert alone shows only the alert, not a disaster message.
+  const shelterWatch = hasPlace && !followUp && q.type === 'shelter' && (emergency || alerts.length > 0);
+  const emergencyShelters = shelterWatch ? await openShelters(q.state, aboutPets(allUser)) : [];
+  const disaster = shelterWatch && (emergency || emergencyShelters.length > 0);
   const disasterResources = disaster ? [...emergencyShelters, ...DISASTER_HELP] : undefined;
 
   // 4. Decide what to say, following the conversation guide. The model writes only the
@@ -430,6 +510,8 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
       : " I don't see emergency shelters posted for your state yet. Counties often post them late, so the Red Cross map below will have the newest list.";
     statement = statement.trim();
   }
+  // A corrected spelling is said out loud, so a wrong guess is easy to catch.
+  if (q.cityCorrected && hasPlace && statement && q.city) statement = `I looked in ${q.city.replace(/\b\w/g, c => c.toUpperCase())}. ${statement}`;
   let choices: Choice[] | undefined;
   if (kind === 'suicide') {
     question = 'Would you like to talk with someone, or would you like help finding shelter, food, or something else? Either is okay.';

@@ -31,7 +31,9 @@
   .fb button { padding:4px 12px; min-height:36px; font-size:18px; }
   form { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:8px; justify-content:center; }
   .help { flex-basis:100%; margin:0; text-align:center; font-size:14px; line-height:1.4; }
-  .help a { color:inherit; font-weight:700; }
+  .help a { color:inherit; font-weight:700; padding:6px 2px; }   /* bigger tap area without a taller bar */
+  .controls { display:flex; flex-wrap:nowrap; gap:8px; align-items:flex-start; justify-content:center; flex-basis:100%; min-width:0; }
+  .controls .typing { flex:1; max-width:560px; display:flex; flex-direction:column; gap:4px; min-width:0; }
   input { flex:1; max-width:560px; font:inherit; padding:12px 14px; border-radius:12px; border:2px solid var(--line); background:var(--bg); color:var(--ink); min-width:0; }
   form button { font:inherit; padding:12px 16px; border-radius:12px; border:0; background:var(--purple); color:#fff; font-weight:600; }
   .small { font-size:14px; color:var(--muted); }
@@ -43,6 +45,11 @@
   #loc { font:inherit; font-size:14px; background:none; border:0; color:var(--purple); text-decoration:underline; cursor:pointer; padding:0; }
   @media (prefers-color-scheme: dark) { #loc { color:#c9a6ef; } }
   #clear { background:none; border:0; color:#fff; text-decoration:underline; font:inherit; font-size:14px; cursor:pointer; padding:0; }
+  .speak, #loc, #clear { min-height:24px; padding:4px 2px; }   /* easier to tap with cold or shaky hands */
+  #mic { min-width:48px; height:50px; border-radius:12px; border:2px solid var(--purple); background:var(--bg); color:var(--purple); cursor:pointer; display:flex; align-items:center; justify-content:center; padding:0 10px; }
+  #mic[hidden] { display:none; }
+  #mic.on { background:var(--purple); color:#fff; }
+  @media (prefers-color-scheme: dark) { #mic { color:#c9a6ef; border-color:#c9a6ef; } #mic.on { color:#fff; } }
 </style>
 </head>
 <body>
@@ -57,11 +64,14 @@
 <form id="f">
   <!-- Always on screen: no word list or model catches every crisis. Spanish steps are from 988lifeline.org. -->
   <p class="help">Free help, 24 hours a day: <a href="tel:988">call</a> or <a href="sms:988">text 988</a>. Emergency: <a href="tel:911">911</a>. Domestic violence: <a href="tel:18007997233">1-800-799-7233</a>. <span lang="es">En español: <a href="tel:988">marca 988 y presiona 2</a>.</span></p>
-  <div style="flex:1;max-width:560px;display:flex;flex-direction:column;gap:4px">
+  <div class="controls">
+  <div class="typing">
     <input id="q" autocomplete="off" placeholder="Type here, in any language" aria-label="Your message">
     <span class="small"><button id="loc" type="button">Use my location</button> (optional, turned into a general area, never saved)</span>
   </div>
+  <button id="mic" type="button" hidden aria-pressed="false" aria-label="Speak instead of typing" title="Speak instead of typing"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg></button>
   <button>Send</button>
+  </div>
 </form>
 <script>
 const chat = document.getElementById('chat'), f = document.getElementById('f'), q = document.getElementById('q');
@@ -98,7 +108,7 @@ function card(l) {
   c.append(el('h3', null, l.name));
   const addr = [l.address, l.city, l.state, l.zip].filter(Boolean).join(', ');
   const r1 = el('div', 'row'); r1.append(link('https://maps.google.com/?q=' + encodeURIComponent(addr), addr)); c.append(r1);
-  if (l.phone) { const r = el('div', 'row'); r.append('Call: ', link('tel:' + l.phone.replace(/[^\d+]/g, ''), l.phone)); c.append(r); }
+  if (l.phone) { const r = el('div', 'row'); r.append('Call: ', l.tel ? link(l.tel, l.phone) : l.phone); c.append(r); }
   c.append(el('div', 'row', 'Hours: ' + l.hours));
   if (l.details) c.append(el('div', 'row', l.details));
   const who = l.who.filter(w => w !== 'ALL');
@@ -107,14 +117,18 @@ function card(l) {
   return c;
 }
 
-async function send(text) {
+// One message at a time, in the order sent, even when buttons are tapped quickly.
+let queue = Promise.resolve();
+function send(text) { queue = queue.then(() => sendNow(text)); return queue; }
+
+async function sendNow(text) {
   text = text.trim(); if (!text) return;
   chat.append(el('div', 'msg me', text));
   history.push({ role: 'user', content: text });
   const wait = el('div', 'msg bot small', 'Looking...'); chat.append(wait); wait.scrollIntoView({ block: 'end' });
   try {
     const r = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: history, state: convoState, hour: new Date().getHours(), coords }) });
+      body: JSON.stringify({ messages: history.slice(-30), state: convoState, hour: new Date().getHours(), coords }) });
     const d = await r.json(); wait.remove();
     if (d.error) throw new Error(d.error);
     convoState = d.state;
@@ -167,9 +181,60 @@ async function send(text) {
 }
 
 f.onsubmit = e => { e.preventDefault(); const t = q.value; q.value = ''; send(t); };
-document.getElementById('clear').onclick = start;
+document.getElementById('clear').onclick = () => { stopListening(); start(); };
 // Quick exit: wipe the chat and replace this page in history, so "back" doesn't return here.
-document.getElementById('exit').onclick = () => { chat.innerHTML = ''; history = []; location.replace('https://www.google.com/search?q=weather'); };
+document.getElementById('exit').onclick = () => { stopListening(); chat.innerHTML = ''; history = []; location.replace('https://www.google.com/search?q=weather'); };
+
+// Speak instead of typing. The browser turns speech into text, and Chrome, Edge and Safari may
+// send the sound to Google, Microsoft or Apple to do it, so the first use says so plainly.
+// Replies are never read out on their own: crisis lines spoken aloud in public could put someone at risk.
+const mic = document.getElementById('mic');
+const speechTool = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+let listening = null, toldAboutMic = false;
+if (speechTool()) { mic.hidden = false; q.placeholder = 'Type or speak, in any language'; }
+function stopListening() { if (listening) { listening.abort(); listening = null; } }
+function micState(on) {
+  mic.classList.toggle('on', on);
+  mic.setAttribute('aria-pressed', String(on));
+  mic.setAttribute('aria-label', on ? 'Listening. Tap to stop' : 'Speak instead of typing');
+  mic.title = mic.getAttribute('aria-label');
+}
+const MIC_TROUBLE = {
+  'not-allowed': "That's okay. You can type instead.",
+  'service-not-allowed': "That's okay. You can type instead.",
+  'no-speech': "I didn't catch that. You can tap the microphone to try again, or type.",
+  'audio-capture': "I couldn't find a microphone. You can type instead.",
+  'network': "Speaking isn't working right now. You can type instead.",
+};
+mic.onclick = () => {
+  const Recognition = speechTool();
+  if (!Recognition) return;
+  if (listening) { listening.stop(); return; }   // a second tap ends it and sends what was heard
+  if (!toldAboutMic) {
+    toldAboutMic = true;
+    chat.append(botMsg("I'm listening. Your browser turns your voice into text, and it may send the sound to Google, Apple, or Microsoft to do that. I don't save it."));
+    chat.lastElementChild.scrollIntoView({ block: 'end' });
+  }
+  const r = new Recognition();
+  r.lang = navigator.language || 'en-US';
+  r.interimResults = true;
+  let heard = '';
+  r.onresult = e => { heard = Array.from(e.results).map(x => x[0].transcript).join(''); q.value = heard; };
+  r.onerror = e => {
+    const say = MIC_TROUBLE[e.error];
+    if (say) { chat.append(botMsg(say)); chat.lastElementChild.scrollIntoView({ block: 'end' }); }
+  };
+  r.onend = () => {
+    if (listening !== r) return;   // cleared or exited while listening
+    listening = null;
+    micState(false);
+    q.value = '';
+    if (heard.trim()) send(heard);
+  };
+  listening = r;
+  micState(true);
+  try { r.start(); } catch { listening = null; micState(false); }
+};
 document.getElementById('loc').onclick = () => {
   if (!navigator.geolocation) return;
   navigator.geolocation.getCurrentPosition(p => {

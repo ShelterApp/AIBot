@@ -2,6 +2,7 @@
 // targeted or detained by immigration enforcement, and their pets. Each entry records
 // its source and the date it was verified; re-check them often, since hotlines change.
 import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export interface SpecialResource {
   category: 'immigration' | 'pets' | 'disaster';
@@ -15,7 +16,7 @@ export interface SpecialResource {
   verified: string;
 }
 
-const PATH = 'data/special-resources.json';
+const PATH = join(import.meta.dirname, '..', 'data', 'special-resources.json');   // found from here, wherever the server starts
 const all: SpecialResource[] = existsSync(PATH) ? JSON.parse(readFileSync(PATH, 'utf8')) : [];
 
 // State resources first (they're closest), then national ones.
