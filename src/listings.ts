@@ -129,7 +129,8 @@ export function searchListings(all: Listing[], q: SearchQuery, limit = 5): Listi
     const text = `${l.name} ${l.details}`.toLowerCase();
     score += words.filter(w => text.includes(w)).length * 0.5;
     // At night a place open 24/7 nearby beats a daytime-only place a few blocks closer.
-    if (q.night && /24\s*\/\s*7|24 hours/i.test(l.hours)) score += 1.5;
+    // Some listings write 24/7 as "Mon-Sun 12:00 AM - 11:59 PM".
+    if (q.night && /24\s*\/\s*7|24 hours|Mon-Sun 12:00 AM - 11:59 PM/i.test(l.hours)) score += 1.5;
     scored.push({ l, score });
   }
   return scored.sort((a, b) => b.score - a.score).slice(0, limit).map(s => s.l);

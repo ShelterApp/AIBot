@@ -2,7 +2,7 @@
 
 AI Bot to add and validate services in ShelterApp, and to help people find them.
 
-**Status: test version (October 2026).** A "Find help now" assistant: a person says what they need and where, in their own words and language, and gets matching ShelterApp listings, official disaster alerts for their state, and crisis lines when they may be in danger.
+**Status: test version (October 2026).** A "Find help now" assistant: a person says what they need and where, in their own words and language, and gets matching ShelterApp listings, official disaster alerts for their area, and crisis lines when they may be in danger.
 
 This repo has two parts, both built by Amanda J. Richer:
 
@@ -35,7 +35,7 @@ Then open http://localhost:8787. Run the automated checks (safety phrases, no fa
 |---|---|
 | `src/bot.ts` | Conversation logic: message to search, search to reply |
 | `src/listings.ts` | Loads and searches listings (nearest zip, then area, then city) |
-| `src/disasters.ts` | Disaster mode: FEMA declarations, severe weather alerts, and open emergency shelters (pet-friendly first) by state |
+| `src/disasters.ts` | Disaster mode: FEMA declarations, severe weather alerts for the person's own area, and open emergency shelters (pet-friendly first) by state |
 | `src/safety.ts` | Crisis detection and crisis lines |
 | `src/llm.ts` | Client for any OpenAI-compatible model |
 | `src/matching.ts` | Duplicate detection for future "suggest a listing" (ported from the audit tool) |

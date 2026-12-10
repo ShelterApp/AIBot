@@ -55,6 +55,31 @@ export async function placeToArea(place: string, city?: string, state?: string):
   }
 }
 
+// The center of their city (or zip code), rounded to about 1 km, and its county, so alerts
+// are only for that area. Only the city or zip is sent, never the person's own location.
+export interface Spot { lat: string; lon: string; county?: string }
+const STATE_NAMES: Record<string, string> = Object.fromEntries(Object.entries(STATES).map(([name, code]) => [code, name]));
+const spots = new Map<string, Spot | null>();
+
+export async function areaCenter(area: Area): Promise<Spot | null> {
+  // A zip is more exact than a city. Nominatim finds a zip only without a state.
+  const where: Record<string, string> = area.zip ? { postalcode: area.zip } : area.city ? { city: area.city } : {};
+  if (!Object.keys(where).length) return null;
+  if (where.city && area.state && STATE_NAMES[area.state]) where.state = STATE_NAMES[area.state];
+  const key = 'p:' + JSON.stringify(where).toLowerCase();
+  if (spots.has(key)) return spots.get(key)!;
+  try {
+    const r = (await nominatim('search?' + new URLSearchParams({ ...where, format: 'jsonv2', addressdetails: '1', limit: '1', countrycodes: 'us' })))?.[0];
+    const lat = Number(r?.lat), lon = Number(r?.lon);
+    const spot = r?.lat != null && Number.isFinite(lat) && Number.isFinite(lon)
+      ? { lat: lat.toFixed(2), lon: lon.toFixed(2), county: r.address?.county } : null;
+    spots.set(key, spot);
+    return spot;
+  } catch {
+    return null;   // not saved, so a network hiccup is tried again next time
+  }
+}
+
 // Device location, rounded to 2 decimals (about 1 km) before it leaves the server.
 export async function coordsToArea(lat: number, lon: number): Promise<Area | null> {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;

@@ -102,5 +102,34 @@
     "url": "https://www.thebondbetween.org/post/pet-care-planning-during-immigration-detainment-or-deportation",
     "source": "thebondbetween.org",
     "verified": "2026-10-07"
+  },
+  {
+    "category": "recovery",
+    "area": "US",
+    "name": "SAMHSA National Helpline",
+    "what": "Free, confidential help finding treatment for drug or alcohol use, open 24 hours a day, every day, in English and Spanish.",
+    "phone": "1-800-662-4357",
+    "url": "https://www.samhsa.gov/find-help/helplines/national-helpline",
+    "source": "samhsa.gov/find-help/helplines/national-helpline",
+    "verified": "2026-12-09"
+  },
+  {
+    "category": "recovery",
+    "area": "US",
+    "name": "FindTreatment.gov",
+    "what": "Search a national list of treatment programs for drug or alcohol use near you.",
+    "url": "https://findtreatment.gov/",
+    "source": "linked from samhsa.gov/find-help/helplines/national-helpline",
+    "verified": "2026-12-09"
+  },
+  {
+    "category": "youth",
+    "area": "US",
+    "name": "National Runaway Safeline (1-800-RUNAWAY)",
+    "what": "Free, confidential support for young people, open 24 hours a day. Call, text, or chat online. They listen, help you stay safe, and help you find help near you.",
+    "phone": "1-800-786-2929",
+    "url": "https://www.1800runaway.org/",
+    "source": "1800runaway.org (call and text links)",
+    "verified": "2026-12-09"
   }
 ]
