@@ -44,6 +44,12 @@
   .speak { background:none; border:0; color:var(--muted); font-size:14px; cursor:pointer; padding:2px 0 0; text-decoration:underline; }
   #loc { font:inherit; font-size:14px; background:none; border:0; color:var(--purple); text-decoration:underline; cursor:pointer; padding:0; }
   @media (prefers-color-scheme: dark) { #loc { color:#c9a6ef; } }
+  .fbform textarea { width:100%; font:inherit; font-size:16px; padding:10px 12px; border-radius:12px; border:2px solid var(--line); background:var(--bg); color:var(--ink); margin:6px 0 4px; }
+  .fbform label { display:block; margin:8px 0; }
+  .fbform input[type=text] { display:block; width:100%; max-width:320px; margin-top:4px; padding:8px 12px; font-size:16px; }
+  .fbform input[type=checkbox] { flex:none; width:22px; height:22px; padding:0; margin:0 6px 0 0; vertical-align:middle; }
+  .fberr { color:var(--crisis-line); font-size:15px; font-weight:600; min-height:1em; }
+  #give-fb { background:none; border:0; color:#fff; text-decoration:underline; font:inherit; font-size:14px; cursor:pointer; padding:4px 2px; min-height:24px; }
   #clear { background:none; border:0; color:#fff; text-decoration:underline; font:inherit; font-size:14px; cursor:pointer; padding:0; }
   .speak, #loc, #clear { min-height:24px; padding:4px 2px; }   /* easier to tap with cold or shaky hands */
   #mic { min-width:48px; height:50px; border-radius:12px; border:2px solid var(--purple); background:var(--bg); color:var(--purple); cursor:pointer; display:flex; align-items:center; justify-content:center; padding:0 10px; }
@@ -58,7 +64,7 @@
     <h1>Ikoi <span style="font-weight:400;font-size:15px">Chat assistant (test version)</span></h1>
     <button id="exit" type="button" aria-label="Quick exit: clear and leave this page">Quick exit</button>
   </div>
-  <p>We don't save this chat or ask who you are. <button id="clear" type="button">Clear chat</button></p>
+  <p>We don't save this chat or ask who you are. <button id="clear" type="button">Clear chat</button> · <button id="give-fb" type="button">Give feedback</button></p>
 </header>
 <main id="chat" aria-live="polite"></main>
 <form id="f">
@@ -166,7 +172,12 @@ async function sendNow(text) {
       const fb = el('div', 'fb', 'Was this helpful? ');
       for (const [sym, label] of [['👍', 'Yes, helpful'], ['👎', 'Not helpful']]) {
         const b = el('button', null, sym); b.type = 'button'; b.setAttribute('aria-label', label);
-        b.onclick = () => { fb.textContent = 'Thank you. (Test version: nothing is saved.)'; };
+        b.onclick = () => {
+          const reply = lastReply();
+          fb.textContent = 'Thank you.';
+          if (sym === '👍') postFeedback({ rating: 'up', reply }).catch(() => {});
+          else openFeedback('down', reply);
+        };
         fb.append(b);
       }
       chat.append(fb);
@@ -180,10 +191,55 @@ async function sendNow(text) {
   chat.lastElementChild.scrollIntoView({ block: 'end' });
 }
 
+// Feedback for the team. Only what the person sends is saved, and this chat only if they tick the box.
+const lastReply = () => ([...history].reverse().find(m => m.role === 'assistant') || {}).content || '';
+async function postFeedback(out) {
+  const r = await fetch('/api/feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'Sorry, that did not send. Please try again.');
+}
+function openFeedback(rating, reply = lastReply()) {
+  const old = document.getElementById('fbform'); if (old) old.remove();
+  const box = el('div', 'card fbform'); box.id = 'fbform';
+  const t = el('textarea'); t.rows = 4; t.maxLength = 2000; t.id = 'fbtext';
+  const heading = el('label', null, rating === 'down' ? 'What was wrong or missing?' : 'What worked, or what went wrong?'); heading.htmlFor = 'fbtext'; heading.style.fontWeight = '600';
+  const err = el('div', 'fberr'); err.setAttribute('role', 'alert');
+  t.oninput = () => { err.textContent = ''; };
+  const nameLabel = el('label', 'small', 'Your first name (optional, so we can follow up)');
+  const n = el('input'); n.type = 'text'; n.maxLength = 60; n.autocomplete = 'given-name'; nameLabel.append(n);
+  const incLabel = el('label', 'small'); const inc = el('input'); inc.type = 'checkbox';
+  incLabel.append(inc, 'Include this chat, so the team can see what happened');
+  const note = el('div', 'small', 'Only what you send here is saved, and this chat only if you tick the box. Please leave out personal details.');
+  const row = el('div', 'quick');
+  const sendB = el('button', null, 'Send feedback'); sendB.type = 'button';
+  const cancel = el('button', null, 'Cancel'); cancel.type = 'button'; cancel.onclick = () => box.remove();
+  sendB.onclick = async () => {
+    if (!t.value.trim()) { err.textContent = 'Please type your feedback first.'; t.focus(); return; }
+    sendB.disabled = true; err.textContent = '';
+    try {
+      await postFeedback({ rating, text: t.value, name: n.value, reply, includeChat: inc.checked, chat: inc.checked ? history.slice(-30) : undefined });
+      box.replaceWith(el('div', 'note', 'Thank you. Your feedback was sent to the team.'));
+    } catch (e) {
+      err.textContent = e instanceof TypeError ? 'Sorry, that did not send. Please try again.' : e.message;
+      sendB.disabled = false;
+    }
+  };
+  row.append(sendB, cancel);
+  box.append(heading, t, err, nameLabel, incLabel, note, row);
+  chat.append(box); t.focus(); box.scrollIntoView({ block: 'end' });
+}
+document.getElementById('give-fb').onclick = () => openFeedback(null);
+
 f.onsubmit = e => { e.preventDefault(); const t = q.value; q.value = ''; send(t); };
 document.getElementById('clear').onclick = () => { stopListening(); start(); };
 // Quick exit: wipe the chat and replace this page in history, so "back" doesn't return here.
-document.getElementById('exit').onclick = () => { stopListening(); chat.innerHTML = ''; history = []; location.replace('https://www.google.com/search?q=weather'); };
+// Inside a partner's site (the add-on), the whole page has to leave, not just this chat box,
+// so ask the add-on on the partner's page to do it. It only obeys messages from Ikoi's own address.
+const EXIT_TO = 'https://www.google.com/search?q=weather';
+document.getElementById('exit').onclick = () => { stopListening(); chat.innerHTML = ''; history = [];
+  if (window.top !== window.self) { try { window.parent.postMessage('ikoi-quick-exit', '*'); } catch {} }
+  location.replace(EXIT_TO);
+};
 
 // Speak instead of typing. The browser turns speech into text, and Chrome, Edge and Safari may
 // send the sound to Google, Microsoft or Apple to do it, so the first use says so plainly.

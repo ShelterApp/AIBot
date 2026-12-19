@@ -1,11 +1,13 @@
 // Local server for trying the assistant. Privacy: conversations are never written to
 // disk or logs. The chat history lives only in the person's browser tab and is sent
-// with each message, so the server keeps nothing between requests.
+// with each message, so the server keeps nothing between requests. The one exception is
+// feedback a person chooses to send (see feedback.ts), and their chat only if they tick the box.
 import { createServer } from 'node:http';
 import { readFileSync, existsSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { loadListings } from './listings.ts';
 import { respond } from './bot.ts';
+import { cleanFeedback, saveFeedback, makeLimiter } from './feedback.ts';
 
 // Files are found from this folder, not from wherever the server was started.
 const ROOT = join(import.meta.dirname, '..');
@@ -20,6 +22,9 @@ const source = [process.env.LISTINGS_PATH, 'resource-tool/audit_results/inventor
   .filter((p): p is string => Boolean(p)).map(fromRoot).find(p => existsSync(p)) ?? fromRoot('data/sample-services.json');
 const listings = loadListings(source);
 console.log(`Loaded ${listings.length} listings from ${source}`);
+
+const FEEDBACK_DIR = fromRoot(process.env.FEEDBACK_DIR ?? 'feedback');
+const feedbackAllowed = makeLimiter();
 
 const page = () => readFileSync(fromRoot('public/index.html'));
 
@@ -41,6 +46,15 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, PAGE_HEADERS).end(req.method === 'HEAD' ? undefined : page());
       return;
     }
+    // The add-on script partners paste into their own sites (see public/embed.js).
+    if ((req.method === 'GET' || req.method === 'HEAD') && path === '/embed.js') {
+      res.writeHead(200, {
+        'Content-Type': 'text/javascript; charset=utf-8',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'public, max-age=3600',
+      }).end(req.method === 'HEAD' ? undefined : readFileSync(fromRoot('public/embed.js')));
+      return;
+    }
     if (req.method === 'POST' && path === '/api/chat') {
       let body = '';
       for await (const chunk of req) {
@@ -59,6 +73,19 @@ const server = createServer(async (req, res) => {
       });
       res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
       return;
+    }
+    if (req.method === 'POST' && path === '/api/feedback') {
+      let body = '';
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 60_000) { res.writeHead(413).end(); return; }
+      }
+      const json = (code: number, out: object) => res.writeHead(code, { 'Content-Type': 'application/json' }).end(JSON.stringify(out));
+      if (!feedbackAllowed()) return void json(429, { error: 'Too many sends right now. Please try again in a minute.' });
+      const entry = cleanFeedback(JSON.parse(body));
+      if ('error' in entry) return void json(400, entry);
+      if (!saveFeedback(FEEDBACK_DIR, entry)) return void json(507, { error: 'Feedback is full for now. Please tell the team another way.' });
+      return void json(200, { ok: true });
     }
     res.writeHead(404).end();
   } catch (e) {
