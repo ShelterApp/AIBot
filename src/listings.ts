@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 
 export interface Listing {
   name: string;
+  openUntil?: string;   // last open day (YYYY-MM-DD) of a temporary listing, e.g. a severe weather shelter
   address: string;
   city: string;
   state: string;
@@ -15,9 +16,13 @@ export interface Listing {
   who: string[];        // MEN, WOMEN, KIDS, SENIORS, DISABLED, FAMILIES, LGBT, ALL
   details: string;
   hours: string;
+  lat?: number;         // the listing's map point, when the export has one
+  lon?: number;
 }
 
 export interface SearchQuery {
+  lat?: number;         // the spot they named (a neighborhood, a corner) or their device: nearest first
+  lon?: number;
   type?: string;        // food | shelter | health | resources | work
   zip?: string;
   city?: string;
@@ -101,11 +106,33 @@ export function loadListings(path: string): Listing[] {
       who: split(r.categories ?? (r.category as string[] | undefined)?.join(',')),
       details: String(r.service_details ?? r.serviceSummary ?? ''),
       hours: tidyHours(String(r.schedule ?? '')) || 'Call for hours',
+      ...point(r.lat, r.lon),
+      ...(/^\d{4}-\d{2}-\d{2}$/.test(String(r.open_until ?? '')) ? { openUntil: String(r.open_until) } : {}),
     }))
     .filter(l => l.name && l.state);
 }
 
+// A map point only when both numbers are real (0,0 is a blank, not a place).
+function point(lat: unknown, lon: unknown): { lat?: number; lon?: number } {
+  const a = Number(lat), o = Number(lon);
+  return lat != null && lon != null && Number.isFinite(a) && Number.isFinite(o) && (a !== 0 || o !== 0) ? { lat: a, lon: o } : {};
+}
+
+// Today's date where the listings are (Pacific time), as YYYY-MM-DD.
+export function localDay(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+}
+
+// Straight-line miles between two map points.
+export function milesBetween(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+  const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLon = (b.lon - a.lon) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLon / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+}
+
 // Ranks listings: same zip first, then same area (first 3 zip digits), then same city.
+// When we know the spot they named, places nearer to it come first within each step, so
+// "Beacon Hill" doesn't get Capitol Hill ahead of places next door (tester report, Dec 20 2026).
 // Returns nothing rather than far-away results, so no one is sent across the state.
 export function searchListings(all: Listing[], q: SearchQuery, limit = 5): Listing[] {
   const type = q.type?.toUpperCase();
@@ -115,7 +142,9 @@ export function searchListings(all: Listing[], q: SearchQuery, limit = 5): Listi
   const words = (q.keywords ?? '').toLowerCase().split(/\W+/).filter(w => w.length > 2);
 
   const scored: { l: Listing; score: number }[] = [];
+  const today = localDay();
   for (const l of all) {
+    if (l.openUntil && l.openUntil < today) continue;   // a temporary shelter that has closed (Dec 21 2026 bug check)
     if (type && !l.types.includes(type)) continue;
     if (who && !(l.who.includes(who) || l.who.includes('ALL'))) continue;
     if (state && l.state !== state) continue;
@@ -130,8 +159,13 @@ export function searchListings(all: Listing[], q: SearchQuery, limit = 5): Listi
     score += words.filter(w => text.includes(w)).length * 0.5;
     // At night a place open 24/7 nearby beats a daytime-only place a few blocks closer.
     // Some listings write 24/7 as "Mon-Sun 12:00 AM - 11:59 PM".
+    // During a severe weather activation, the open temporary shelters come first (Dec 21 2026).
+    if (type === 'SHELTER' && l.openUntil) score += 2;
     if (q.night && /24\s*\/\s*7|24 hours|Mon-Sun 12:00 AM - 11:59 PM/i.test(l.hours)) score += 1.5;
     scored.push({ l, score });
   }
-  return scored.sort((a, b) => b.score - a.score).slice(0, limit).map(s => s.l);
+  const here = q.lat != null && q.lon != null ? { lat: q.lat, lon: q.lon } : undefined;
+  const far = (l: Listing) => here && l.lat != null && l.lon != null ? milesBetween(here, { lat: l.lat, lon: l.lon }) : Infinity;
+  return scored.map(s => ({ ...s, miles: far(s.l) }))
+    .sort((a, b) => b.score - a.score || a.miles - b.miles).slice(0, limit).map(s => s.l);
 }

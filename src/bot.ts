@@ -3,7 +3,7 @@
 // (3) write a few warm sentences. Listings, phone numbers, hours, alerts and crisis
 // lines are filled in by code, so the model can't invent them.
 import { chat, type ChatMessage } from './llm.ts';
-import { searchListings, type Listing, type SearchQuery } from './listings.ts';
+import { searchListings, milesBetween, type Listing, type SearchQuery } from './listings.ts';
 import { alertsFor, openShelters, DISASTER_HELP, type Alert } from './disasters.ts';
 import { crisisKind, crisisBox, isSpanishCrisis, safetyMessage, type CrisisKind, type CrisisLine } from './safety.ts';
 import { placeToArea, coordsToArea, areaCenter } from './geo.ts';
@@ -173,6 +173,17 @@ function inferState(all: Listing[], q: SearchQuery): { state?: string; choices: 
 
 // City names that appear in the listings, longest first, built once per listing set.
 const cityCache = new WeakMap<Listing[], string[]>();
+const countCache = new WeakMap<Listing[], Map<string, number>>();
+function cityCount(all: Listing[], city: string): number {
+  let m = countCache.get(all);
+  if (!m) {
+    m = new Map();
+    for (const l of all) { const c = l.city.trim().toLowerCase(); m.set(c, (m.get(c) ?? 0) + 1); }
+    countCache.set(all, m);
+  }
+  return m.get(city) ?? 0;
+}
+
 function knownCities(all: Listing[]): string[] {
   let cities = cityCache.get(all);
   if (!cities) {
@@ -217,6 +228,8 @@ function closestCity(all: Listing[], typed: string): string | undefined {
   let bestDistance = limit + 1;
   for (const c of cities) {
     if (c[0] !== t[0] || Math.abs(c.length - t.length) > limit) continue;
+    if (all.length > 5000 && cityCount(all, c) < 10) continue;   // "ballard" is a Seattle neighborhood, not a typo for Bullard, Texas
+
     const d = editDistance(c, t);
     if (d < bestDistance) { best = c; bestDistance = d; }
   }
@@ -231,6 +244,35 @@ function editDistance(a: string, b: string): number {
     row = next;
   }
   return row[b.length];
+}
+
+// A neighborhood with its city, like "food in Beacon Hill, Seattle" (tester report, Dec 20 2026).
+// The model either files the neighborhood as the city and drops Seattle, or keeps Seattle and
+// drops the neighborhood. Either way the neighborhood becomes the place to look up on the map,
+// so the closest listings come first, and the real city stays.
+function neighborhoodFirst(all: Listing[], q: { city?: string; place?: string }, saidNewestFirst: string[]) {
+  const city = q.city?.trim().toLowerCase();
+  if (!city) return;
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const tidy = (s: string) => s.toLowerCase().replace(/[.,!?]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (knownCities(all).includes(city)) {
+    // "food in west seattle": the model kept only "west" (a town in Texas). When a bigger known
+    // city follows the one it picked, that city is the city and the whole phrase is the place.
+    const after = tidy(saidNewestFirst[0] ?? '').match(new RegExp(`(?:^|\\s)${esc(city)} ((?:[a-z]+ )?[a-z]+)(?=\\s|$)`));
+    const bigger = after && !stateCode(after[1]) ? knownCities(all).find(c => c !== city && (after[1] === c || after[1].startsWith(c + ' '))) : undefined;
+    if (bigger && !stateCode(bigger)) { q.place = `${city} ${bigger}`; q.city = bigger; return; }
+    if (q.place) return;
+    // "... in capitol hill seattle" or "... near beacon hill, seattle": the words just before the city
+    const m = tidy(saidNewestFirst[0] ?? '').match(new RegExp(`(?:^|\\s)${PLACE_WORDS} ((?:[a-z]+ ){0,2}[a-z]+) ${esc(city)}(?=\\s|$)`));
+    const notPlace = /\b(?:me|us|here|there|in|near|at|around|from|my|the|a|an|city|of|area|en|em|sa|cerca|perto|de)\b/;
+    if (m && (!knownCities(all).includes(m[1]) || cityCount(all, m[1]) < cityCount(all, city)) && !notPlace.test(m[1])) q.place = m[1];
+    return;
+  }
+  for (const said of saidNewestFirst) {
+    const real = knownCities(all).find(c => c !== city && new RegExp(`(?:^|\\s)${esc(c)}(?=\\s|$)`).test(tidy(said)));
+    // "capitol hill seattle" or "west seattle" as the city stays whole as the place: the map knows both.
+    if (real) { q.place ??= city; q.city = real; return; }
+  }
 }
 
 // The model sometimes writes the city as "Tacoma, WA" or misspells it, which matches
@@ -388,6 +430,7 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
     if (!q.zip && !q.city) Object.assign(q, { zip: keywordSearch(said).zip }, findPlaceInText(all, said));
     if (q.zip || q.city) break;
   }
+  neighborhoodFirst(all, q, history.filter(m => m.role === 'user').map(m => m.content).reverse());
   tidyCity(all, q);
   if ((!q.language || /english/i.test(q.language)) && (last.match(SPANISH_WORDS)?.length ?? 0) >= 2) q.language = 'Spanish';
 
@@ -469,9 +512,10 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
   if (youth) { q.who = 'kids'; q.keywords = `youth young teen ${q.keywords ?? ''}`.trim(); }
 
   // 2. Work out a general area: device location, then zip, then a nearby place, then city.
+  let lookedUp: string | undefined;   // the neighborhood or corner we found on the map
   if (ctx.coords) {
     const area = await coordsToArea(ctx.coords.lat, ctx.coords.lon);
-    if (area) Object.assign(q, { zip: area.zip ?? q.zip, city: area.city ?? q.city, state: area.state ?? q.state });
+    if (area) Object.assign(q, { zip: area.zip ?? q.zip, city: area.city ?? q.city, state: area.state ?? q.state, lat: area.lat, lon: area.lon });
   } else if (!q.zip && q.place && (q.city || q.state)) {
     // Only look up a place once we know the city, or "a corner store" could match anywhere.
     // It needs the state too: "Main and 10th, Tacoma" alone lands in Tulsa. A city in two
@@ -479,7 +523,8 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
     const known = inferState(all, q);
     const area = known.choices.length ? null : await placeToArea(q.place, q.city, known.state);
     if (area && (!known.state || area.state === known.state) && (!q.city || area.city === q.city)) {
-      Object.assign(q, { zip: area.zip ?? q.zip, city: q.city ?? area.city, state: q.state ?? area.state });
+      Object.assign(q, { zip: area.zip ?? q.zip, city: q.city ?? area.city, state: q.state ?? area.state, lat: area.lat, lon: area.lon });
+      lookedUp = q.place;
     }
   }
   const where = inferState(all, q);
@@ -590,11 +635,19 @@ export async function respond(all: Listing[], history: ChatMessage[], ctx: Conte
     statement = hospital
       ? `I don't have many hospitals listed, so here are places for ${need} near you. Please call ahead, since hours and space can change.`
       : `Here are places for ${need} near you. Please call ahead, since hours and space can change.`;
+    // Nothing in the neighborhood they named: say so plainly, then show the closest.
+    // "Right in" means within about a mile of the spot the map found.
+    const spot = q.lat != null && q.lon != null ? { lat: q.lat, lon: q.lon } : undefined;
+    const near = (l: Listing) => spot && l.lat != null && l.lon != null ? milesBetween(spot, { lat: l.lat, lon: l.lon }) <= 1 : l.zip === q.zip;
+    if (!hospital && lookedUp && !results.some(near)) {
+      const named = lookedUp.replace(/\b\w/g, c => c.toUpperCase());
+      statement = `I don't see places for ${need} right in ${named}. Here are the closest ones I have. Please call ahead, since hours and space can change.`;
+    }
     if (pets) statement += PETS_OK.test(`${results[0].name} ${results[0].details}`)
       ? ' The ones that say they take pets are listed first.'
       : " ShelterApp's list doesn't say which of these take pets, so please ask when you call.";
     if (alerts.length) statement += ' There are also official emergency alerts for your area above.';
-    if (!q.zip) question = "If you tell me a street or a place nearby, I can show what's closest.";
+    if (!q.zip && !lookedUp) question = "If you tell me a street or a place nearby, I can show what's closest.";
   } else if (disaster) {
     statement = `I don't see a regular shelter listing near there.`;
   } else if (recovery) {

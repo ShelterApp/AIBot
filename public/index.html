@@ -248,7 +248,7 @@ const mic = document.getElementById('mic');
 const speechTool = () => window.SpeechRecognition || window.webkitSpeechRecognition;
 let listening = null, toldAboutMic = false;
 if (speechTool()) { mic.hidden = false; q.placeholder = 'Type or speak, in any language'; }
-function stopListening() { if (listening) { listening.abort(); listening = null; } }
+function stopListening() { if (listening) { const s = listening; listening = null; s.stop = true; try { s.rec && s.rec.abort(); } catch {} micState(false); } }
 function micState(on) {
   mic.classList.toggle('on', on);
   mic.setAttribute('aria-pressed', String(on));
@@ -265,31 +265,64 @@ const MIC_TROUBLE = {
 mic.onclick = () => {
   const Recognition = speechTool();
   if (!Recognition) return;
-  if (listening) { listening.stop(); return; }   // a second tap ends it and sends what was heard
+  if (listening) { listening.end(); return; }   // a second tap ends it and sends what was heard
   if (!toldAboutMic) {
     toldAboutMic = true;
     chat.append(botMsg("I'm listening. Your browser turns your voice into text, and it may send the sound to Google, Apple, or Microsoft to do that. I don't save it."));
     chat.lastElementChild.scrollIntoView({ block: 'end' });
   }
-  const r = new Recognition();
-  r.lang = navigator.language || 'en-US';
-  r.interimResults = true;
-  let heard = '';
-  r.onresult = e => { heard = Array.from(e.results).map(x => x[0].transcript).join(''); q.value = heard; };
-  r.onerror = e => {
-    const say = MIC_TROUBLE[e.error];
-    if (say) { chat.append(botMsg(say)); chat.lastElementChild.scrollIntoView({ block: 'end' }); }
-  };
-  r.onend = () => {
-    if (listening !== r) return;   // cleared or exited while listening
+  // Chrome on Android stops after the first short pause (tester report, Dec 20 2026), so it keeps
+  // listening, starting again after each pause, until they tap again or about 30 seconds pass.
+  // Only finished phrases are kept; Android repeats them, so a repeat is not added twice.
+  const session = { stop: false, said: [], partial: '', until: Date.now() + 30000, rec: null, failed: false };
+  const words = () => [...session.said, session.partial].filter(Boolean).join(' ').trim();
+  const finish = () => {
+    if (listening !== session) return;   // cleared or exited while listening
     listening = null;
     micState(false);
+    const heard = words();
     q.value = '';
-    if (heard.trim()) send(heard);
+    if (heard) send(heard);
   };
-  listening = r;
+  const begin = () => {
+    const r = new Recognition();
+    session.rec = r;
+    r.lang = navigator.language || 'en-US';
+    r.interimResults = true;
+    r.continuous = true;
+    r.onresult = e => {
+      let partial = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const t = e.results[i][0].transcript.trim();
+        if (!t) continue;
+        if (e.results[i].isFinal) { if (session.said.at(-1) !== t) session.said.push(t); }
+        else partial += (partial ? ' ' : '') + t;
+      }
+      session.partial = partial;
+      q.value = words();
+    };
+    r.onerror = e => {
+      if (e.error === 'no-speech' && words()) return;   // a pause after speaking is fine
+      if (e.error === 'aborted') return;
+      session.failed = true;
+      const say = MIC_TROUBLE[e.error];
+      if (say) { chat.append(botMsg(say)); chat.lastElementChild.scrollIntoView({ block: 'end' }); }
+    };
+    r.onend = () => {
+      if (listening !== session) return;
+      if (session.partial) { session.said.push(session.partial); session.partial = ''; }
+      if (!session.stop && !session.failed && Date.now() < session.until) {
+        try { begin(); return; } catch { /* fall through and send what we have */ }
+      }
+      finish();
+    };
+    r.start();
+  };
+  session.end = () => { session.stop = true; try { session.rec.stop(); } catch { finish(); } };
+  listening = session;
   micState(true);
-  try { r.start(); } catch { listening = null; micState(false); }
+  setTimeout(() => { if (listening === session) session.end(); }, 30000);
+  try { begin(); } catch { listening = null; micState(false); }
 };
 document.getElementById('loc').onclick = () => {
   if (!navigator.geolocation) return;

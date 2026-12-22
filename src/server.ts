@@ -61,7 +61,8 @@ const server = createServer(async (req, res) => {
         body += chunk;
         if (body.length > 50_000) { res.writeHead(413).end(); return; }
       }
-      const parsed = JSON.parse(body);
+      let parsed: any;
+      try { parsed = JSON.parse(body); } catch { res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Please send the message again.' })); return; }
       const { messages, state, hour, coords } = parsed && typeof parsed === 'object' ? parsed : {} as any;
       const history = (Array.isArray(messages) ? messages : [])
         .filter((m: any) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')

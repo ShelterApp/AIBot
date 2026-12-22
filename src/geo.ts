@@ -4,7 +4,7 @@
 // Nominatim allows about 1 request per second; production should self-host or
 // use another free geocoder.
 
-export interface Area { zip?: string; city?: string; state?: string }
+export interface Area { zip?: string; city?: string; state?: string; lat?: number; lon?: number }
 
 const STATES: Record<string, string> = {
   Alabama: 'AL', Alaska: 'AK', Arizona: 'AZ', Arkansas: 'AR', California: 'CA', Colorado: 'CO', Connecticut: 'CT',
@@ -32,12 +32,14 @@ async function nominatim(path: string): Promise<any> {
   return r.json();
 }
 
-function toArea(a: any): Area | null {
+function toArea(a: any, lat?: unknown, lon?: unknown): Area | null {
   if (!a) return null;
   const zip = String(a.postcode ?? '').match(/\d{5}/)?.[0];
   const city = a.city ?? a.town ?? a.village ?? a.hamlet;
   const state = STATES[a.state] ?? undefined;
-  return zip || city ? { zip, city: city?.toLowerCase(), state } : null;
+  const la = Number(lat), lo = Number(lon);
+  const spot = lat != null && lon != null && Number.isFinite(la) && Number.isFinite(lo) ? { lat: la, lon: lo } : {};
+  return zip || city ? { zip, city: city?.toLowerCase(), state, ...spot } : null;
 }
 
 // "5th and Pine" + "seattle" -> { zip: "98101", city: "seattle", state: "WA" }
@@ -47,7 +49,7 @@ export async function placeToArea(place: string, city?: string, state?: string):
   if (cache.has(key)) return cache.get(key)!;
   try {
     const rows = await nominatim('search?' + new URLSearchParams({ q, format: 'jsonv2', addressdetails: '1', limit: '1', countrycodes: 'us' }));
-    const area = toArea(rows?.[0]?.address);
+    const area = toArea(rows?.[0]?.address, rows?.[0]?.lat, rows?.[0]?.lon);
     cache.set(key, area);
     return area;
   } catch {
@@ -87,7 +89,7 @@ export async function coordsToArea(lat: number, lon: number): Promise<Area | nul
   if (cache.has(key)) return cache.get(key)!;
   try {
     const row = await nominatim('reverse?' + new URLSearchParams({ lat: la, lon: lo, format: 'jsonv2', zoom: '14', addressdetails: '1' }));
-    const area = toArea(row?.address);
+    const area = toArea(row?.address, la, lo);   // the rounded point, never the exact one
     cache.set(key, area);
     return area;
   } catch {
